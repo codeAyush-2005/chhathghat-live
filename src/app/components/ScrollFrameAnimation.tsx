@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
+import GlassTitle from "./GlassTitle";
 
 const TOTAL_FRAMES = 300;
 
@@ -14,10 +15,13 @@ export default function ScrollFrameAnimation() {
   const containerRef = useRef<HTMLDivElement>(null);
   const imagesRef = useRef<HTMLImageElement[]>([]);
   const currentFrameRef = useRef(0);
+  const targetFrameRef = useRef(0);
+  const smoothFrameRef = useRef(0);
   const rafRef = useRef<number>(0);
 
   const [loadedCount, setLoadedCount] = useState(0);
   const [isReady, setIsReady] = useState(false);
+  const [scrollProgress, setScrollProgress] = useState(0);
 
   // ── Preload all frames ──────────────────────────────────────────────
   useEffect(() => {
@@ -88,48 +92,70 @@ export default function ScrollFrameAnimation() {
     ctx.drawImage(img, drawX, drawY, drawW, drawH);
   }, []);
 
-  // ── Scroll handler: map scroll position → frame index ───────────────
+  // ── Lerp-based animation loop for silky smooth playback ──────────────
   useEffect(() => {
     if (!isReady) return;
 
     // Draw first frame immediately
     drawFrame(0);
 
+    const LERP_FACTOR = 0.12;
+
+    // Scroll listener: updates the TARGET frame + progress state
     const handleScroll = () => {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = requestAnimationFrame(() => {
-        const container = containerRef.current;
-        if (!container) return;
+      const container = containerRef.current;
+      if (!container) return;
 
-        const rect = container.getBoundingClientRect();
-        const scrollableHeight = container.scrollHeight - window.innerHeight;
+      const rect = container.getBoundingClientRect();
+      const scrollableHeight = container.scrollHeight - window.innerHeight;
 
-        // How far into the container we've scrolled (0 → 1)
-        const progress = Math.min(
-          Math.max(-rect.top / scrollableHeight, 0),
-          1
-        );
+      const progress = Math.min(
+        Math.max(-rect.top / scrollableHeight, 0),
+        1
+      );
 
-        const frameIndex = Math.min(
-          Math.floor(progress * TOTAL_FRAMES),
-          TOTAL_FRAMES - 1
-        );
+      targetFrameRef.current = Math.min(
+        progress * (TOTAL_FRAMES - 1),
+        TOTAL_FRAMES - 1
+      );
 
-        if (frameIndex !== currentFrameRef.current) {
-          currentFrameRef.current = frameIndex;
-          drawFrame(frameIndex);
-        }
-      });
+      setScrollProgress(progress);
+    };
+
+    // Continuous rAF loop: smoothly interpolates toward the target
+    const tick = () => {
+      const target = targetFrameRef.current;
+      const current = smoothFrameRef.current;
+
+      const diff = target - current;
+      if (Math.abs(diff) > 0.05) {
+        smoothFrameRef.current += diff * LERP_FACTOR;
+      } else {
+        smoothFrameRef.current = target;
+      }
+
+      const frameIndex = Math.round(smoothFrameRef.current);
+      const clamped = Math.min(Math.max(frameIndex, 0), TOTAL_FRAMES - 1);
+
+      if (clamped !== currentFrameRef.current) {
+        currentFrameRef.current = clamped;
+        drawFrame(clamped);
+      }
+
+      rafRef.current = requestAnimationFrame(tick);
     };
 
     window.addEventListener("scroll", handleScroll, { passive: true });
-    window.addEventListener("resize", () => drawFrame(currentFrameRef.current));
+    handleScroll();
+
+    rafRef.current = requestAnimationFrame(tick);
+
+    const handleResize = () => drawFrame(currentFrameRef.current);
+    window.addEventListener("resize", handleResize);
 
     return () => {
       window.removeEventListener("scroll", handleScroll);
-      window.removeEventListener("resize", () =>
-        drawFrame(currentFrameRef.current)
-      );
+      window.removeEventListener("resize", handleResize);
       cancelAnimationFrame(rafRef.current);
     };
   }, [isReady, drawFrame]);
@@ -140,7 +166,7 @@ export default function ScrollFrameAnimation() {
     <div
       ref={containerRef}
       className="relative"
-      style={{ height: `${TOTAL_FRAMES * 12}px` }} /* scrollable height */
+      style={{ height: `${TOTAL_FRAMES * 30}px` }}
     >
       {/* ── Loading overlay ─────────────────────────────────────────── */}
       {!isReady && (
@@ -158,11 +184,16 @@ export default function ScrollFrameAnimation() {
       )}
 
       {/* ── Sticky canvas that fills the viewport ──────────────────── */}
-      <canvas
-        ref={canvasRef}
-        className="sticky top-0 left-0 h-screen w-screen"
-        style={{ display: isReady ? "block" : "none" }}
-      />
+      <div className="sticky top-0 left-0 h-screen w-screen">
+        <canvas
+          ref={canvasRef}
+          className="h-full w-full"
+          style={{ display: isReady ? "block" : "none" }}
+        />
+
+        {/* ── Liquid glass title overlay ────────────────────────────── */}
+        {isReady && <GlassTitle scrollProgress={scrollProgress} />}
+      </div>
     </div>
   );
 }
